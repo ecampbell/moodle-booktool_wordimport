@@ -478,6 +478,7 @@ class wordconverter {
                     $base64data = base64_encode($imagedata);
                     $filedata = 'data:image/' . $filetype . ';base64,' . $base64data;
                     // Embed the image name and data into the HTML.
+                    $filename = rawurlencode($filename);
                     $imagestring .= '<img title="' . $filename . '" src="' . $filedata . '"/>';
                 }
             }
