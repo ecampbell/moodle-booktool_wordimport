@@ -1,6 +1,7 @@
 # Change log
 
 Date          Version   Comment
+2026/12/28    1.4.15    Support Moodle 5.3; fix chapter titles, long titles, export of images with spaces in their names.
 2025/04/23    1.4.14    Support export of img/@alt attribute, not img/@longdesc (Dustin Jeffery); only require Moodle 3.9.
 2025/04/15    1.4.13    Fix PHP 8.2 and code styling issues.
 2023/02/15    1.4.12    Fix PHP 8 warnings.

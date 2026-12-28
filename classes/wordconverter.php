@@ -323,9 +323,11 @@ class wordconverter {
             'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">';
         // Grab title and contents of each 'Heading 1' section, which is mapped to h3.
         $chaptermatches = preg_split('#<h3>.*</h3>#isU', $htmlcontent);
+        // Not every Word file records a language.
         $langmatches = [];
         preg_match('#<meta name="moodleLanguage" content="(.*)"/>#i', $htmlcontent, $langmatches);
-        preg_match_all('#<h3>(.*)</h3>#i', $htmlcontent, $h3matches);
+        $langelement = $langmatches[0] ?? '';
+        preg_match_all('#<h3>(.*)</h3>#isU', $htmlcontent, $h3matches);
 
         // If no h3 elements are present, treat the whole file as a single chapter.
         if (count($chaptermatches) == 1) {
@@ -335,7 +337,7 @@ class wordconverter {
         // Create a separate HTML file in the Zip file for each section of content.
         for ($i = 1; $i < count($chaptermatches); $i++) {
             // Remove any tags from heading, as it prevents proper import of the chapter title.
-            $chaptitle = strip_tags($h3matches[1][$i - 1]);
+            $chaptitle = $this->chapter_title($h3matches[1][$i - 1]);
             $chapcontent = $chaptermatches[$i];
             $chapfilename = sprintf("index%02d.htm", $i);
 
@@ -349,33 +351,53 @@ class wordconverter {
                 $h4matches = null;
                 $subchaptermatches = null;
                 // Grab title and contents of each subsection.
-                preg_match_all('#<h4>(.*)</h4>#i', $chapcontent, $h4matches);
+                preg_match_all('#<h4>(.*)</h4>#isU', $chapcontent, $h4matches);
                 $subchaptermatches = preg_split('#<h4>.*</h4>#isU', $chapcontent);
 
                 // First save the initial chapter content.
                 $chapcontent = $subchaptermatches[0];
                 $chapfilename = sprintf("index%02d_00.htm", $i);
-                $htmlfilecontent = $htmlelement . "<head><title>{$chaptitle}</title>" . $langmatches[0] . "</head>" .
+                $htmlfilecontent = $htmlelement . "<head><title>{$chaptitle}</title>" . $langelement . "</head>" .
                     "<body>{$chapcontent}</body></html>";
                 $zipfile->addFromString($chapfilename, $htmlfilecontent);
 
                 // Save each subsection to a separate file.
                 for ($j = 1; $j < count($subchaptermatches); $j++) {
-                    $subchaptitle = strip_tags($h4matches[1][$j - 1]);
+                    $subchaptitle = $this->chapter_title($h4matches[1][$j - 1]);
                     $subchapcontent = $subchaptermatches[$j];
                     $subsectionfilename = sprintf("index%02d_%02d_sub.htm", $i, $j);
-                    $htmlfilecontent = $htmlelement . "<head><title>{$subchaptitle}</title>" . $langmatches[0] . "</head>" .
+                    $htmlfilecontent = $htmlelement . "<head><title>{$subchaptitle}</title>" . $langelement . "</head>" .
                         "<body>{$subchapcontent}</body></html>";
                     $zipfile->addFromString($subsectionfilename, $htmlfilecontent);
                 }
             } else {
                 // Save each section as a HTML file.
-                $htmlfilecontent = $htmlelement . "<head><title>{$chaptitle}</title>" . $langmatches[0] . "</head>" .
+                $htmlfilecontent = $htmlelement . "<head><title>{$chaptitle}</title>" . $langelement . "</head>" .
                     "<body>{$chapcontent}</body></html>";
                 $zipfile->addFromString($chapfilename, $htmlfilecontent);
             }
         }
         $zipfile->close();
+    }
+
+    /**
+     * Convert the content of a heading into a chapter title that fits in the database
+     *
+     * @param string $heading HTML content of the heading
+     * @return string Plain text title, escaped for use in HTML
+     */
+    private function chapter_title(string $heading): string {
+        global $DB;
+
+        $title = trim(preg_replace('/\s+/u', ' ', strip_tags($heading)));
+        // Moodle 5.0 and earlier allow 255 characters, and later versions 1333.
+        $maxlength = $DB->get_columns('book_chapters')['title']->max_length;
+        if (\core_text::strlen($title) > $maxlength) {
+            // Take care not to cut a character entity in two.
+            $title = \core_text::substr($title, 0, $maxlength - 1);
+            $title = preg_replace('/&[^;]*$/', '', $title) . '…';
+        }
+        return $title;
     }
 
     /**
@@ -648,21 +670,12 @@ class wordconverter {
             $cleanxhtml = $cdatastring;
         }
 
-        // Fix up filenames after @@PLUGINFILE@@ to replace URL-encoded characters with ordinary characters.
-        $foundpluginfilenames = preg_match_all('~(.*?)<img src="@@PLUGINFILE@@/([^"]*)(.*)~s', $cleanxhtml,
-                                    $pluginfilematches, PREG_SET_ORDER);
-        $nummatches = count($pluginfilematches);
-        if ($foundpluginfilenames && $foundpluginfilenames != 0) {
-            $urldecodedstring = "";
-            // Process the possibly-URL-escaped filename so that it matches the name in the file element.
-            for ($i = 0; $i < $nummatches; $i++) {
-                // Decode the filename and add the surrounding text.
-                $decodedfilename = urldecode($pluginfilematches[$i][2]);
-                $urldecodedstring .= $pluginfilematches[$i][1] . '<img src="@@PLUGINFILE@@/' . $decodedfilename .
-                                        $pluginfilematches[$i][3];
-            }
-            $cleanxhtml = $urldecodedstring;
-        }
+        // Fix up filenames after @@PLUGINFILE@@ to replace URL-encoded characters with ordinary characters,
+        // so that they match the names in the file elements. The src may come after other attributes of the image.
+        $cleanxhtml = preg_replace_callback('~(<img\b[^>]*?\ssrc="@@PLUGINFILE@@/)([^"]*)~', function (array $matches): string {
+            $filename = rawurldecode(html_entity_decode($matches[2], ENT_QUOTES | ENT_XML1, 'UTF-8'));
+            return $matches[1] . htmlspecialchars($filename, ENT_COMPAT | ENT_XML1, 'UTF-8');
+        }, $cleanxhtml);
 
         // Strip soft hyphens (0xAD, or decimal 173).
         $cleanxhtml = preg_replace('/\xad/u', '', $cleanxhtml);
