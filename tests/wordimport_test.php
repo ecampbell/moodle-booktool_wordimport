@@ -26,8 +26,8 @@ use ZipArchive;
  * @package    booktool_wordimport
  * @copyright  2026 Flintglade
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
- * @covers     \booktool_wordimport\wordconverter
  */
+#[\PHPUnit\Framework\Attributes\CoversClass(wordconverter::class)]
 final class wordimport_test extends \advanced_testcase {
     /** @var string A PNG image, 1 pixel square. */
     const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
@@ -162,5 +162,87 @@ final class wordimport_test extends \advanced_testcase {
         $word = booktool_wordimport_export($book, $context, $chapters[1]->id);
         $this->assertStringContainsString('It ends in the North Sea.', $word);
         $this->assertStringNotContainsString('It passes four capitals.', $word);
+    }
+
+    /**
+     * Split a page of HTML into chapters.
+     *
+     * @param string $body
+     * @return array Chapter titles by file name
+     */
+    private function split(string $body): array {
+        $converter = new wordconverter();
+        $filename = tempnam(make_request_directory(), 'zip');
+        $converter->split_html("<html><head><title>x</title></head><body><div>{$body}</div></body></html>",
+            $converter->zip_images($filename, []), true);
+
+        $zip = new ZipArchive();
+        $zip->open($filename);
+        $titles = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            preg_match('#<title>(.*)</title>#s', $zip->getFromIndex($i), $matches);
+            $titles[$zip->getNameIndex($i)] = $matches[1];
+        }
+        $zip->close();
+        return $titles;
+    }
+
+    /**
+     * Headings on the same line, or with a line break inside, still give one title each.
+     */
+    public function test_chapter_titles(): void {
+        $this->assertSame([
+            'index01_00.htm' => 'One',
+            'index01_01_sub.htm' => 'One a',
+            'index01_02_sub.htm' => 'One b',
+            'index02_00.htm' => 'Two parts',
+        ], $this->split('<h3>One</h3><p>1</p><h4>One <b>a</b></h4><p>2</p><h4>One b</h4><p>3</p>' .
+            "<h3>Two\nparts</h3><p>4</p>"));
+    }
+
+    /**
+     * A heading longer than the database allows is shortened.
+     */
+    public function test_long_title(): void {
+        global $DB;
+        $maxlength = $DB->get_columns('book_chapters')['title']->max_length;
+        $titles = $this->split('<h3>' . str_repeat('é', $maxlength - 3) . '&amp;&amp;</h3><p>1</p>');
+        $this->assertSame(str_repeat('é', $maxlength - 3) . '…', $titles['index01_00.htm']);
+    }
+
+    /**
+     * Names and image tags as Moodle's editors write them.
+     *
+     * @return array
+     */
+    public static function image_provider(): array {
+        return [
+            'plain name' => ['dot.png', '<img src="@@PLUGINFILE@@/dot.png" alt="">'],
+            'space' => ['my dot.png', '<img src="@@PLUGINFILE@@/my%20dot.png" alt="">'],
+            'space, src not first' => ['my dot.png', '<img class="img-fluid" src="@@PLUGINFILE@@/my%20dot.png">'],
+            'plus sign' => ['a+b.png', '<img alt="" src="@@PLUGINFILE@@/a%2Bb.png">'],
+            'ampersand' => ['a & b.png', '<img alt="" src="@@PLUGINFILE@@/a%20%26%20b.png">'],
+            'accent' => ['château.png', '<img alt="" src="@@PLUGINFILE@@/ch%C3%A2teau.png">'],
+        ];
+    }
+
+    /**
+     * Images are found whatever their name, and wherever the src attribute is.
+     *
+     * @param string $filename
+     * @param string $img
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('image_provider')]
+    public function test_export_image_names(string $filename, string $img): void {
+        [$book, $context] = $this->create_book();
+        $chapter = $this->getDataGenerator()->get_plugin_generator('mod_book')
+            ->create_chapter(['bookid' => $book->id, 'title' => 'Images', 'content' => "<p>Before {$img} after</p>"]);
+        get_file_storage()->create_file_from_string([
+            'contextid' => $context->id, 'component' => 'mod_book', 'filearea' => 'chapter',
+            'itemid' => $chapter->id, 'filepath' => '/', 'filename' => $filename,
+        ], base64_decode(self::PNG));
+
+        $word = booktool_wordimport_export($book, $context, $chapter->id);
+        $this->assertMatchesRegularExpression('~<img[^>]* src="data:image/png;base64,' . preg_quote(self::PNG) . '"~', $word);
     }
 }
