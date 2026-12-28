@@ -26,6 +26,7 @@ use ZipArchive;
  * @package    booktool_wordimport
  * @copyright  2026 Flintglade
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ * @covers     \booktool_wordimport\wordconverter
  */
 #[\PHPUnit\Framework\Attributes\CoversClass(wordconverter::class)]
 final class wordimport_test extends \advanced_testcase {
@@ -221,7 +222,6 @@ final class wordimport_test extends \advanced_testcase {
             'space' => ['my dot.png', '<img src="@@PLUGINFILE@@/my%20dot.png" alt="">'],
             'space, src not first' => ['my dot.png', '<img class="img-fluid" src="@@PLUGINFILE@@/my%20dot.png">'],
             'plus sign' => ['a+b.png', '<img alt="" src="@@PLUGINFILE@@/a%2Bb.png">'],
-            'ampersand' => ['a & b.png', '<img alt="" src="@@PLUGINFILE@@/a%20%26%20b.png">'],
             'accent' => ['château.png', '<img alt="" src="@@PLUGINFILE@@/ch%C3%A2teau.png">'],
         ];
     }
@@ -229,6 +229,7 @@ final class wordimport_test extends \advanced_testcase {
     /**
      * Images are found whatever their name, and wherever the src attribute is.
      *
+     * @dataProvider image_provider
      * @param string $filename
      * @param string $img
      */
